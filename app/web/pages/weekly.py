@@ -4,14 +4,25 @@ from app.core.schedule_manager import get_manager
 from app.core.timeutil import today_kst
 
 WEEKDAYS   = ["월", "화", "수", "목", "금", "토", "일"]
-TIME_SLOTS = [6, 7, 8, 13, 15, 16, 22]
 SHIFT_DURATION_HOURS = 9  # 모든 근무는 9시간 (예: 06:00 시작 → 15:00 종료)
 
-_SHIFT_HOUR_LABELS = {
-    6:  "06:00 (오전)", 7:  "07:00 (오전)", 8:  "08:00 (오전)",
-    13: "13:00 (오후)", 15: "15:00 (오후)", 16: "16:00 (오후)",
-    22: "22:00 (야간)",
-}
+# 시간대는 하드코딩하지 않고, 엑셀로 들어온 실제 근무 시작 시간을 기준으로
+# 자동으로 표에 표시/제거된다 (새 시간대 추가·삭제 시 코드 수정 불필요).
+_HOUR_CHOICES = list(range(24))
+
+
+def _period_label(hour: int) -> str:
+    """시작 시간을 오전/오후/야간으로 분류 (06~11시 오전, 12~20시 오후, 21시~05시 야간)."""
+    if 6 <= hour < 12:
+        return "오전"
+    if 12 <= hour < 21:
+        return "오후"
+    return "야간"
+
+
+def _shift_hour_label(hour: int) -> str:
+    return f"{hour:02d}:00 ({_period_label(hour)})"
+
 
 _HEADER_BG   = "#e0f2fe"   # 연한 하늘색
 _HEADER_TEXT = "#1e293b"
@@ -25,15 +36,15 @@ _BORDER      = "#d1d5db"   # 연한 회색
 _TODAY_BORDER = "#1d4ed8"   # 오늘 컬럼 테두리 (진한 파란색)
 
 # 시간대별 행 배경 (출퇴근 현황 페이지의 오전조/오후조/야간조 색상과 동일 계열)
-_AM_ROW_BG    = "#FFF3E0"   # 오전 (06:00, 07:00, 08:00) - 연한 주황
-_PM_ROW_BG    = "#E3F2FD"   # 오후 (13:00, 15:00, 16:00) - 연한 파랑
-_NIGHT_ROW_BG = "#F3E5F5"   # 야간 (22:00) - 연한 보라
-
-_ROW_BG_BY_HOUR = {
-    6: _AM_ROW_BG, 7: _AM_ROW_BG, 8: _AM_ROW_BG,
-    13: _PM_ROW_BG, 15: _PM_ROW_BG, 16: _PM_ROW_BG,
-    22: _NIGHT_ROW_BG,
+_ROW_BG_BY_PERIOD = {
+    "오전": "#FFF3E0",   # 연한 주황
+    "오후": "#E3F2FD",   # 연한 파랑
+    "야간": "#F3E5F5",   # 연한 보라
 }
+
+
+def _row_bg(hour: int) -> str:
+    return _ROW_BG_BY_PERIOD[_period_label(hour)]
 
 
 def _week_monday(d: date) -> date:
@@ -58,7 +69,7 @@ def _load_week(week_start: date) -> dict:
 
 
 # ── 주간 표 HTML ─────────────────────────────────────────────────────────
-def _build_grid(days: list[date], work: dict, today: date) -> str:
+def _build_grid(days: list[date], work: dict, today: date, time_slots: list[int]) -> str:
     # 모바일 우선(기본값 = 좁은 화면에 꽉 차는 컴팩트 표) → 넓은 화면에서 %(min_desktop)s 이상 시 여유있게 확대
     html = """
 <style>
@@ -98,9 +109,9 @@ def _build_grid(days: list[date], work: dict, today: date) -> str:
         )
     html += "</tr>"
 
-    for i, hour in enumerate(TIME_SLOTS):
-        row_bg = _ROW_BG_BY_HOUR.get(hour)
-        is_last_row = i == len(TIME_SLOTS) - 1
+    for i, hour in enumerate(time_slots):
+        row_bg = _row_bg(hour)
+        is_last_row = i == len(time_slots) - 1
         tcol_style = f' style="background:{row_bg};color:{_HEADER_TEXT};"' if row_bg else ""
         html += f'<tr><td class="tcol"{tcol_style}>{hour:02d}:00</td>'
         for d in days:
@@ -148,17 +159,17 @@ def _edit_dialog():
                 )
 
                 if mode == "근무 시간 변경":
-                    hours = list(_SHIFT_HOUR_LABELS)
+                    hours = _HOUR_CHOICES
                     default_idx = hours.index(s.start_time.hour) if s.start_time.hour in hours else 0
                     new_hour = st.selectbox(
                         "새 근무 시작 시간", hours, index=default_idx,
-                        format_func=lambda h: _SHIFT_HOUR_LABELS[h],
+                        format_func=_shift_hour_label,
                         key="editshift_hour",
                     )
                     if st.button("저장", type="primary", key="editshift_save_time"):
                         mgr.edit_shift_time(s.id, time(new_hour, 0), _shift_end_time(new_hour))
                         _load_week.clear()
-                        st.success(f"{name} · {target.month}/{target.day} → {_SHIFT_HOUR_LABELS[new_hour]} 근무로 수정했습니다.")
+                        st.success(f"{name} · {target.month}/{target.day} → {_shift_hour_label(new_hour)} 근무로 수정했습니다.")
                         st.rerun()
                 else:
                     st.warning(f"{name}님을 {target.month}/{target.day} 휴무로 변경합니다.")
@@ -169,16 +180,16 @@ def _edit_dialog():
                         st.rerun()
             else:
                 st.caption("현재: **휴무** (근무 기록 없음)")
-                hours = list(_SHIFT_HOUR_LABELS)
+                hours = _HOUR_CHOICES
                 new_hour = st.selectbox(
                     "근무로 등록할 시작 시간", hours,
-                    format_func=lambda h: _SHIFT_HOUR_LABELS[h],
+                    format_func=_shift_hour_label,
                     key="editshift_hour_new",
                 )
                 if st.button("근무로 등록", type="primary", key="editshift_save_new"):
                     mgr.add_shift(name, target, time(new_hour, 0), _shift_end_time(new_hour))
                     _load_week.clear()
-                    st.success(f"{name} · {target.month}/{target.day} 를 {_SHIFT_HOUR_LABELS[new_hour]} 근무로 등록했습니다.")
+                    st.success(f"{name} · {target.month}/{target.day} 를 {_shift_hour_label(new_hour)} 근무로 등록했습니다.")
                     st.rerun()
 
     # ── 수정 기록 탭 ──────────────────────────────────────────────────
@@ -191,7 +202,10 @@ def _edit_dialog():
             for r in records:
                 c1, c2 = st.columns([5, 1.3])
                 with c1:
-                    orig = f'{r["original_start_time"]}~{r["original_end_time"]}'
+                    orig = (
+                        "휴무" if not r["original_start_time"]
+                        else f'{r["original_start_time"]}~{r["original_end_time"]}'
+                    )
                     now  = "휴무" if r["note"] == "삭제" else f'{r["start_time"]}~{r["end_time"]}'
                     st.markdown(
                         f'**{r["employee_name"]}** · {r["date"].month}/{r["date"].day} '
@@ -325,8 +339,12 @@ def render():
     work = schedule["work"]
     off  = schedule["off"]
 
+    # 그 주에 실제로 등록된 근무 시작 시간만 행으로 표시 (새 시간대가 생기거나
+    # 없어져도 코드 수정 없이 자동으로 반영됨).
+    time_slots = sorted({h for day_shifts in work.values() for _, h in day_shifts})
+
     # ── 주간 그리드 (화면 폭에 맞춰 같은 표가 알차게 축소/확대) ─────────
-    grid_html = '<div class="scroll-x">' + _build_grid(days, work, today) + "</div>"
+    grid_html = '<div class="scroll-x">' + _build_grid(days, work, today, time_slots) + "</div>"
     st.markdown(grid_html, unsafe_allow_html=True)
 
     # ── 휴무자 섹션 ───────────────────────────────────────────────────

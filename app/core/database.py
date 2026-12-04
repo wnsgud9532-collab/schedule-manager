@@ -189,6 +189,51 @@ def get_all_employees() -> List[Employee]:
     return [Employee(id=r["id"], name=r["name"]) for r in rows]
 
 
+def get_employees_in_range(start: date, end: date) -> List[Employee]:
+    """기간 내 근무 기록(휴무 처리된 것 포함)이 있는 직원만 반환 — 퇴사자 제외용."""
+    with get_connection() as conn:
+        rows = conn.execute("""
+            SELECT DISTINCT e.id, e.name FROM employees e
+            JOIN shifts s ON e.id = s.employee_id
+            WHERE s.shift_date BETWEEN ? AND ?
+            ORDER BY e.name
+        """, (start.isoformat(), end.isoformat())).fetchall()
+    return [Employee(id=r["id"], name=r["name"]) for r in rows]
+
+
+# original_start_time 이 빈 문자열('')이면 "원래 휴무였는데 새로 등록한 근무"를 뜻함.
+# (NULL = 수정 안 됨, 'HH:MM' = 원래 근무 시간)
+ADDED_MARK = ""
+
+
+def add_or_revive_shift(employee_name: str, target_date: date, start_time: time, end_time: time):
+    """휴무인 날에 근무 등록.
+    - 휴무 처리(소프트 삭제)된 기존 근무가 있으면 그 행을 되살려 시간만 바꿈
+      (원본 보존 → 되돌리기 시 원래 근무로 복구, 중복 생성 안 됨)
+    - 없으면 새 행을 '추가됨' 표시와 함께 삽입 (되돌리기 시 삭제됨)
+    """
+    st_s, et_s = start_time.strftime("%H:%M"), end_time.strftime("%H:%M")
+    with get_connection() as conn:
+        emp_id = _upsert_employee_conn(conn, employee_name)
+        row = conn.execute(
+            "SELECT id FROM shifts WHERE employee_id=? AND shift_date=? AND note='삭제' "
+            "ORDER BY id LIMIT 1",
+            (emp_id, target_date.isoformat()),
+        ).fetchone()
+        if row:
+            conn.execute(
+                "UPDATE shifts SET start_time=?, end_time=?, note='' WHERE id=?",
+                (st_s, et_s, row["id"]),
+            )
+        else:
+            conn.execute(
+                "INSERT INTO shifts (employee_id, shift_date, start_time, end_time, note, "
+                "original_start_time, original_end_time) VALUES (?,?,?,?,'',?,?)",
+                (emp_id, target_date.isoformat(), st_s, et_s, ADDED_MARK, ADDED_MARK),
+            )
+    _backup_to_cloud()
+
+
 def get_setting(key: str, default: str = "") -> str:
     with get_connection() as conn:
         row = conn.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
@@ -227,8 +272,11 @@ def restore_shift_original(shift_id: int) -> bool:
             "SELECT original_start_time, original_end_time FROM shifts WHERE id=?",
             (shift_id,),
         ).fetchone()
-        restored = bool(row and row["original_start_time"])
-        if restored:
+        restored = bool(row and row["original_start_time"] is not None)
+        if restored and row["original_start_time"] == ADDED_MARK:
+            # 원래 휴무였던 날에 새로 등록한 근무 → 되돌리기 = 삭제
+            conn.execute("DELETE FROM shifts WHERE id=?", (shift_id,))
+        elif restored:
             conn.execute(
                 "UPDATE shifts SET start_time=?, end_time=?, note='', "
                 "original_start_time=NULL, original_end_time=NULL WHERE id=?",
@@ -259,6 +307,8 @@ def count_modified_shifts() -> int:
 def restore_all_originals() -> int:
     """편집된 모든 근무를 원본으로 복구. 복구된 건수 반환."""
     with get_connection() as conn:
+        conn.execute("DELETE FROM shifts WHERE original_start_time = ?", (ADDED_MARK,))
+        n_added = conn.execute("SELECT changes() as n").fetchone()["n"]
         conn.execute("""
             UPDATE shifts
             SET start_time = original_start_time,
@@ -268,7 +318,7 @@ def restore_all_originals() -> int:
                 original_end_time   = NULL
             WHERE original_start_time IS NOT NULL
         """)
-        n = conn.execute("SELECT changes() as n").fetchone()["n"]
+        n = conn.execute("SELECT changes() as n").fetchone()["n"] + n_added
     if n:
         _backup_to_cloud()
     return n
@@ -306,12 +356,16 @@ def delete_shift(shift_id: int):
             "SELECT start_time, end_time, original_start_time FROM shifts WHERE id=?",
             (shift_id,),
         ).fetchone()
-        if row and row["original_start_time"] is None:
-            conn.execute(
-                "UPDATE shifts SET original_start_time=?, original_end_time=? WHERE id=?",
-                (row["start_time"], row["end_time"], shift_id),
-            )
-        conn.execute("UPDATE shifts SET note='삭제' WHERE id=?", (shift_id,))
+        if row and row["original_start_time"] == ADDED_MARK:
+            # 새로 등록했던 근무를 다시 휴무로 → 원래 상태(휴무)이므로 행 자체를 삭제
+            conn.execute("DELETE FROM shifts WHERE id=?", (shift_id,))
+        else:
+            if row and row["original_start_time"] is None:
+                conn.execute(
+                    "UPDATE shifts SET original_start_time=?, original_end_time=? WHERE id=?",
+                    (row["start_time"], row["end_time"], shift_id),
+                )
+            conn.execute("UPDATE shifts SET note='삭제' WHERE id=?", (shift_id,))
     _backup_to_cloud()
 
 

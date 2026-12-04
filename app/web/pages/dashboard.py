@@ -6,18 +6,22 @@ from app.core.schedule_manager import get_manager
 from app.core.timeutil import now_kst, today_kst
 
 SHIFT_GROUPS = {
-    "오전조": {"hours": {6, 7, 8},    "emoji": "🌅", "color": "#f59e0b"},
-    "오후조": {"hours": {13, 15, 16}, "emoji": "☀️", "color": "#0ea5e9"},
-    "야간조": {"hours": {22},         "emoji": "🌙", "color": "#6366f1"},
+    "오전조": {"emoji": "🌅", "color": "#f59e0b"},
+    "오후조": {"emoji": "☀️", "color": "#0ea5e9"},
+    "야간조": {"emoji": "🌙", "color": "#6366f1"},
 }
 WEEKDAYS = ["월", "화", "수", "목", "금", "토", "일"]
 
 
 def _get_group(shift) -> str:
-    for gname, ginfo in SHIFT_GROUPS.items():
-        if shift.start_time.hour in ginfo["hours"]:
-            return gname
-    return "기타"
+    """시작 시간 기준 오전/오후/야간 분류 (특정 시간 목록이 아닌 범위 기준이라
+    새 시간대가 생기거나 없어져도 코드 수정 없이 자동으로 분류된다)."""
+    hour = shift.start_time.hour
+    if 6 <= hour < 12:
+        return "오전조"
+    if 12 <= hour < 21:
+        return "오후조"
+    return "야간조"
 
 
 def _get_status(shift, now: datetime) -> tuple:

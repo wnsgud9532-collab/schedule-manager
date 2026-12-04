@@ -6,20 +6,19 @@ from app.core.schedule_manager import get_manager
 from app.core.timeutil import today_kst
 from app.models.schedule import Shift
 
-_GROUP_STYLES = {
-    "morning":   {"hours": {6, 7, 8},    "color": "#f59e0b", "label": "오전조"},
-    "afternoon": {"hours": {13, 15, 16}, "color": "#0ea5e9", "label": "오후조"},
-    "night":     {"hours": {22},         "color": "#6366f1", "label": "야간조"},
-}
+_GROUP_COLORS = {"morning": "#f59e0b", "afternoon": "#0ea5e9", "night": "#6366f1"}
 WEEKDAYS = ["월", "화", "수", "목", "금", "토", "일"]
 
 
 def _group_color(shift: Shift) -> str:
+    """시작 시간 기준 오전/오후/야간 분류 (범위 기준이라 새 시간대가 생기거나
+    없어져도 코드 수정 없이 자동으로 분류된다)."""
     h = shift.start_time.hour
-    for g in _GROUP_STYLES.values():
-        if h in g["hours"]:
-            return g["color"]
-    return "#94a3b8"
+    if 6 <= h < 12:
+        return _GROUP_COLORS["morning"]
+    if 12 <= h < 21:
+        return _GROUP_COLORS["afternoon"]
+    return _GROUP_COLORS["night"]
 
 
 def _compact_time(s: Shift) -> str:

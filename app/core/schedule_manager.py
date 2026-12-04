@@ -40,7 +40,12 @@ class ScheduleManager:
         }
         """
         days = [week_start + timedelta(days=i) for i in range(7)]
-        all_names = {e.name for e in self.get_employees()}
+        # 그 주가 걸친 달(들)에 근무 기록이 있는 직원만 대상 → 퇴사자가 매주 휴무로 뜨는 문제 방지
+        range_start = days[0].replace(day=1)
+        last = days[-1]
+        next_month = (last.replace(day=28) + timedelta(days=4)).replace(day=1)
+        range_end = next_month - timedelta(days=1)
+        all_names = {e.name for e in db.get_employees_in_range(range_start, range_end)}
 
         work: Dict[date, list] = {}
         off: Dict[date, list] = {}
@@ -66,10 +71,7 @@ class ScheduleManager:
 
     def add_shift(self, employee_name: str, target_date: date, start_time: time, end_time: time):
         """휴무였던 날짜에 새 근무를 등록."""
-        db.insert_shifts_bulk([Shift(
-            id=None, employee_id=0, employee_name=employee_name,
-            date=target_date, start_time=start_time, end_time=end_time,
-        )])
+        db.add_or_revive_shift(employee_name, target_date, start_time, end_time)
 
     def get_modified_shifts(self) -> List[dict]:
         """수정/휴무 처리된 근무 기록 전체 (원본 정보 포함)."""
