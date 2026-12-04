@@ -97,6 +97,9 @@ def render():
                 st.warning("파싱된 근무 데이터가 없습니다. 파일 형식을 확인하세요.")
             else:
                 get_manager().import_shifts(shifts, int(year), int(month), replace=replace)
+                # 주간 근무표 캐시를 비워 가져온 데이터가 바로 보이도록
+                from app.web.pages.weekly import _load_week
+                _load_week.clear()
                 n_emp = len({s.employee_name for s in shifts})
                 st.success(
                     f"✅ **{len(shifts)}개** 근무 데이터 가져오기 완료!  \n"
