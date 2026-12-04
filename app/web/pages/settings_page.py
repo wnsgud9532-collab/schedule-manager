@@ -2,10 +2,13 @@ import streamlit as st
 import app.core.database as db
 import app.core.cloud_backup as cloud_backup
 from app.core.schedule_manager import get_manager
+from app.web.auth import require_admin
 
 
 def render():
     st.markdown("## ⚙️ 설정")
+    if not require_admin("settings"):
+        return
 
     # ── App info ──────────────────────────────────────────────────────
     with st.container(border=True):

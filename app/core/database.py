@@ -145,6 +145,19 @@ def delete_shifts_for_month(year: int, month: int):
     _backup_to_cloud()
 
 
+def count_month_shifts(year: int, month: int) -> Tuple[int, int]:
+    """(해당 월 근무 수, 그중 수정/휴무 처리/추가된 기록 수) — 덮어쓰기 경고용."""
+    prefix = f"{year}-{month:02d}"
+    with get_connection() as conn:
+        row = conn.execute("""
+            SELECT
+              SUM(CASE WHEN note != '삭제' THEN 1 ELSE 0 END) AS total,
+              SUM(CASE WHEN original_start_time IS NOT NULL THEN 1 ELSE 0 END) AS modified
+            FROM shifts WHERE shift_date LIKE ?
+        """, (f"{prefix}%",)).fetchone()
+    return (row["total"] or 0, row["modified"] or 0)
+
+
 def get_shifts_for_date(target_date: date) -> List[Shift]:
     with get_connection() as conn:
         rows = conn.execute("""

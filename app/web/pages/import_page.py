@@ -6,6 +6,8 @@ import streamlit as st
 from app.core.schedule_manager import get_manager
 from app.core.excel_parser import parse_excel_file
 from app.core.timeutil import today_kst
+from app.web.auth import require_admin
+import app.core.database as db
 
 
 def _detect_year_month(filename: str):
@@ -30,6 +32,8 @@ FORMAT_OPTIONS = {
 
 def render():
     st.markdown("## 📂 엑셀 가져오기")
+    if not require_admin("import"):
+        return
 
     today = today_kst()
 
@@ -83,7 +87,18 @@ def render():
         finally:
             uploaded.seek(0)
 
-    if st.button("가져오기 실행", type="primary", key="import_run"):
+    # 덮어쓰기 경고: 대체 모드에서 그 달의 기존 데이터·수정 기록이 사라짐을 알리고 확인받음
+    can_run = True
+    if replace:
+        total, modified = db.count_month_shifts(int(year), int(month))
+        if total or modified:
+            msg = f"⚠️ **{year}년 {month}월** 기존 근무 **{total}건**이 삭제되고 새 파일로 대체됩니다."
+            if modified:
+                msg += f"  \n이 달에 직접 수정·휴무 처리·추가한 기록 **{modified}건**도 함께 사라지며 되돌릴 수 없습니다."
+            st.warning(msg)
+            can_run = st.checkbox("위 내용을 확인했습니다", key=f"import_confirm_{year}_{month}")
+
+    if st.button("가져오기 실행", type="primary", key="import_run", disabled=not can_run):
         suffix = os.path.splitext(uploaded.name)[1]
         try:
             with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
