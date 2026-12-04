@@ -2,6 +2,7 @@ from datetime import date, time, timedelta
 import streamlit as st
 from app.core.schedule_manager import get_manager
 from app.core.timeutil import today_kst
+from app.web.auth import require_admin
 
 WEEKDAYS   = ["월", "화", "수", "목", "금", "토", "일"]
 SHIFT_DURATION_HOURS = 9  # 모든 근무는 9시간 (예: 06:00 시작 → 15:00 종료)
@@ -135,6 +136,8 @@ def _build_grid(days: list[date], work: dict, today: date, time_slots: list[int]
 # ── 근무 수정 다이얼로그 ───────────────────────────────────────────────
 @st.dialog("✏️ 근무 수정")
 def _edit_dialog():
+    if not require_admin("edit_dialog"):
+        return
     mgr = get_manager()
     employees = [e.name for e in mgr.get_employees()]
 

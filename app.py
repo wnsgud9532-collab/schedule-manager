@@ -175,6 +175,14 @@ with st.sidebar:
 
     selected = st.radio("nav", labels, label_visibility="collapsed", key="main_nav")
 
+    from app.web.auth import is_admin, logout
+    if is_admin():
+        st.divider()
+        st.caption("🔓 관리자 모드")
+        if st.button("관리자 로그아웃", key="admin_logout", use_container_width=True):
+            logout()
+            st.rerun()
+
     st.divider()
     st.markdown(
         '<p style="color:#475569; font-size:11px; text-align:center; margin:0;">'
